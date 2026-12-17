@@ -1,4 +1,4 @@
-# Yandex MCP Alice · 0.9.6
+# Yandex MCP Alice · 0.9.7
 
 **© 2026 Andrew Kopylev** · [andrewkopylev@gmail.com](mailto:andrewkopylev@gmail.com) · [MIT](LICENSE)
 

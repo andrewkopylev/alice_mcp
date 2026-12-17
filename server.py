@@ -1,6 +1,8 @@
 import argparse
 import asyncio
 import sys
+import os
+from pathlib import Path
 import time
 import uuid
 from typing import Literal
@@ -10,13 +12,17 @@ from mcp.server.fastmcp import FastMCP
 from pair import load_config, locate, fingerprint
 
 mcp = FastMCP('yandex-mcp-alice')
-mcp._mcp_server.version = '0.9.6'
+mcp._mcp_server.version = '0.9.7'
 
 
 def credential():
     if sys.platform == 'win32':
         from keyring.backends.Windows import WinVaultKeyring as Vault
     elif sys.platform.startswith('linux'):
+        if not os.environ.get('DBUS_SESSION_BUS_ADDRESS'):
+            bus = Path(f'/run/user/{os.getuid()}/bus')
+            if bus.is_socket() and bus.stat().st_uid == os.getuid():
+                os.environ['DBUS_SESSION_BUS_ADDRESS'] = 'unix:path=' + str(bus)
         from keyring.backends.SecretService import Keyring as Vault
     else:
         raise RuntimeError('Unsupported platform')
@@ -40,17 +46,27 @@ async def station_list() -> dict:
     return dict(default=data['default'], stations=stations)
 
 
+class StationError(RuntimeError):
+    pass
+
+
 async def exchange(body, cfg):
-    ip, port = await asyncio.to_thread(locate, cfg['name'])
-    token = await asyncio.to_thread(credential)
+    try:
+        ip, port = await asyncio.to_thread(locate, cfg['name'])
+    except Exception:
+        raise StationError('Станция не найдена по mDNS.') from None
+    try:
+        token = await asyncio.to_thread(credential)
+    except Exception as exc:
+        raise StationError(f'Недоступно системное хранилище ({type(exc).__name__}).') from None
     if not token:
-        raise RuntimeError('Run auth.py')
+        raise StationError('MCP-сервер не нашёл токен в хранилище.')
     async with aiohttp.ClientSession() as http:
         async with http.get('https://quasar.yandex.net/glagol/token',
                             params={k: cfg[k] for k in ('device_id', 'platform')},
                             headers={'Authorization': 'OAuth ' + token}, allow_redirects=False) as r:
             if r.status != 200:
-                raise RuntimeError(f'Glagol HTTP {r.status}')
+                raise StationError(f'Яндекс Glagol: HTTP {r.status}')
             ticket = (await r.json())['token']
         pin = aiohttp.Fingerprint(bytes.fromhex(cfg['pin']))
         async with http.ws_connect(f'wss://{ip}:{port}', ssl=pin) as ws:
@@ -63,7 +79,7 @@ async def exchange(body, cfg):
                     return msg['state']
                 if msg.get('requestId') == uid:
                     if str(msg.get('status')).lower() not in ('ok', 'success'):
-                        raise RuntimeError('Rejected')
+                        raise StationError('Станция отклонила запрос.')
                     if body['command'] != 'softwareVersion':
                         return {'accepted': True}
 
@@ -76,8 +92,15 @@ async def send(station, **body):
     try:
         async with asyncio.timeout(25):
             return await exchange(body, data['stations'][name])
+    except StationError as exc:
+        detail = str(exc)
+    except aiohttp.ServerFingerprintMismatch:
+        detail = 'Не совпадает сертификат Станции. Проверьте устройство.'
+    except TimeoutError:
+        detail = 'Истекло время ожидания.'
     except Exception as exc:
-        raise RuntimeError(f'{type(exc).__name__}: check pair.py, auth.py and network. Do not retry automatically.') from None
+        detail = f'Ошибка подключения: {type(exc).__name__}.'
+    raise RuntimeError('StationError: ' + detail + ' Не повторяйте команду автоматически.') from None
 
 
 @mcp.tool()

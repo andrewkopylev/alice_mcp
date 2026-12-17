@@ -43,6 +43,10 @@ def vault():
     return present
 
 
+def session_env():
+    return {k: os.environ[k] for k in ('DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR') if k in os.environ}
+
+
 async def doctor():
     print('Python', sys.version.split()[0], PY, flush=True)
     ok = subprocess.call([PY, '-m', 'pip', 'check']) == 0
@@ -56,7 +60,7 @@ async def doctor():
         stations = {}
     if not stations:
         print('Нет настроенных Станций. Запустите установку.')
-    async with stdio_client(StdioServerParameters(command=PY, args=[APP])) as io, ClientSession(*io) as client:
+    async with stdio_client(StdioServerParameters(command=PY, args=[APP], env=session_env())) as io, ClientSession(*io) as client:
         await client.initialize()
         tools = {t.name for t in (await client.list_tools()).tools}
         print('MCP:', ', '.join(sorted(tools)))
@@ -64,7 +68,12 @@ async def doctor():
         if present:
             for name in stations:
                 reply = await client.call_tool('station_status', {'station': name})
-                print(repr(name), 'нет ответа — проверьте сеть, сертификат и вход' if reply.isError else 'OK')
+                detail = 'Ошибка MCP'
+                for part in reply.content if reply.isError else ():
+                    text = getattr(part, 'text', '')
+                    if 'StationError: ' in text:
+                        detail = text.split('StationError: ', 1)[1].split('\n')[0]
+                print(repr(name), detail if reply.isError else 'OK')
                 ok &= not reply.isError
     return bool(ok and present and stations)
 

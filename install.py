@@ -8,7 +8,7 @@ import subprocess
 import sys
 from urllib.request import urlopen
 
-VERSION = '0.9.6'
+VERSION = '0.9.7'
 ROOT = Path(__file__).resolve().parent
 ENV = ROOT / '.venv'
 PY = ENV / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')

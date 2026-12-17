@@ -72,7 +72,11 @@ body{{font:20px system-ui;text-align:center}}svg{{width:min(90vw,55vh);height:au
 </style><h1>Вход через Яндекс ID</h1><main>Отсканируй QR и подтверди вход.<br>
 {self.svg}<p id="timer"></p></main><script nonce="{nonce}">
 const end = Date.now() + {int(left * 1000)};
-function finish(message) {{ document.querySelector('main').textContent = message; }}
+function finish(message) {{
+ const main = document.querySelector('main');
+ main.textContent = message;
+ if (message === '{SUCCESS}') main.append(document.createElement('br'), 'Теперь можно закрыть эту страницу.');
+}}
 async function tick() {{
  const seconds = Math.ceil((end-Date.now())/1000);
  if (seconds <= 0) return finish('{EXPIRED}');
