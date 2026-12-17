@@ -10,7 +10,7 @@ from mcp.server.fastmcp import FastMCP
 from pair import load_config, locate, fingerprint
 
 mcp = FastMCP('yandex-mcp-alice')
-mcp._mcp_server.version = '0.9.5'
+mcp._mcp_server.version = '0.9.6'
 
 
 def credential():

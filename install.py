@@ -7,9 +7,8 @@ from pathlib import Path
 import subprocess
 import sys
 from urllib.request import urlopen
-import venv
 
-VERSION = '0.9.5'
+VERSION = '0.9.6'
 ROOT = Path(__file__).resolve().parent
 ENV = ROOT / '.venv'
 PY = ENV / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
@@ -22,6 +21,31 @@ FILES = {
 
 def run(*args):
     subprocess.run([str(PY), *args], cwd=ROOT, check=True)
+
+
+def prepare_env():
+    version = f'{sys.version_info.major}.{sys.version_info.minor}'
+    hint = 'Установите компоненты venv и ensurepip для Python ' + version + '.'
+    if sys.platform.startswith('linux'):
+        hint += f' На Ubuntu/Debian: sudo apt install python{version}-venv'
+    hint += ' Затем повторите установку.'
+    if not PY.is_file() or not (ENV / 'pyvenv.cfg').is_file():
+        try:
+            import venv
+        except ImportError:
+            raise RuntimeError(hint) from None
+        venv.create(ENV, with_pip=False)
+    check = 'import sys,os; sys.exit(not (sys.prefix != sys.base_prefix and os.path.samefile(sys.prefix,sys.argv[1]) and sys.version_info >= (3,11)))'
+    if subprocess.run([PY, '-I', '-c', check, ENV]).returncode:
+        raise RuntimeError('Неверное окружение .venv. Переименуйте его и запустите установщик снова.')
+    def pip_ok():
+        return subprocess.run([PY, '-I', '-m', 'pip', '--version'], capture_output=True).returncode == 0
+    if not pip_ok():
+        print('В .venv нет рабочего pip. Устанавливаю через ensurepip…', flush=True)
+        result = subprocess.run([PY, '-I', '-m', 'ensurepip', '--upgrade'], capture_output=True)
+        if result.returncode or not pip_ok():
+            raise RuntimeError(hint)
+        print('pip в .venv готов.')
 
 
 def dependencies():
@@ -51,7 +75,7 @@ def step(label, func, retry=True):
             return
         except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
             print('Ошибка:', exc, file=sys.stderr)
-            if not retry or not sys.stdin.isatty() or input('Повторить этап? [y/N] ').lower() not in ('y', 'д'):
+            if not retry or not sys.stdin.isatty() or input('Повторить этап? [Y/n, Enter — да] ').strip().lower() not in ('', 'y', 'yes', 'д', 'да'):
                 sys.exit(1)
 
 
@@ -72,7 +96,7 @@ def main():
             step('Проверка окружения', lambda: run('wizard.py', 'clients' if args.clients else 'doctor'), False)
             return
     else:
-        step('Подготовка .venv', lambda: venv.create(ENV, with_pip=True) if not PY.exists() else None, not args.install_only)
+        step('Подготовка .venv', prepare_env, not args.install_only)
         step('Установка зависимостей', dependencies, not args.install_only)
         if args.install_only:
             return
@@ -81,7 +105,7 @@ def main():
     if args.configure or not config.exists():
         step('Настройка Станций', lambda: run('pair.py'))
     if not config.exists():
-        sys.exit('Не выбрана ни одна Станция. Настройка остановлена.')
+        sys.exit('Настройка отменена. Для повторного поиска запустите установщик снова.')
     step('Авторизация', lambda: run('auth.py', *(['--no-browser'] if args.no_browser else [])))
     step('Проверка подключения', lambda: run('wizard.py', 'doctor'))
     print('Установка завершена.')

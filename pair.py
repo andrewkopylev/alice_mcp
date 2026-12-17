@@ -52,12 +52,25 @@ def save_config(data):
         tmp.unlink(missing_ok=True)
 
 
+def confirm(prompt, default=True):
+    hint = 'Y/n, Enter — да' if default else 'y/N, Enter — нет'
+    while True:
+        answer = input(f'{prompt} [{hint}]: ').strip().casefold()
+        if not answer:
+            return default
+        if answer in ('y', 'yes', 'д', 'да'):
+            return True
+        if answer in ('', 'n', 'no', 'н', 'нет'):
+            return False
+        print('Не понял ответ. Введите y или n.')
+
+
 def new_name(stations):
     while True:
-        name = input('Unique station name: ').strip()
+        name = input('Как назвать Станцию (например, Кухня)? ').strip()
         if name and name.casefold() not in {n.casefold() for n in stations}:
             return name
-        print('Empty or duplicate name')
+        print('Имя пустое или уже занято. Укажите другое.')
 
 
 def choose(stations, prompt):
@@ -68,6 +81,7 @@ def choose(stations, prompt):
         n = input(prompt).strip()
         if n in map(str, range(1, len(names)+1)):
             return names[int(n)-1]
+        print(f'Введите номер от 1 до {len(names)}.')
 
 
 def add(stations):
@@ -79,44 +93,63 @@ def add(stations):
         else:
             names.add(name)
 
-    print('mDNS: 6 s...')
+    print('Ищу Яндекс Станции в домашней сети (6 секунд)…')
     with Zeroconf(ip_version=IPVersion.V4Only) as z:
         browser = ServiceBrowser(z, SERVICE, handlers=[changed])
         try:
             time.sleep(6)
         finally:
             browser.cancel()
-        choices = sorted(names)
-        if not choices:
-            raise SystemExit('No stations found. Check Wi-Fi and mDNS.')
-        for i, name in enumerate(choices, 1):
-            print(i, ascii(name))
-        answer = input('Station numbers (comma or space separated) or all: ').strip().lower()
-        numbers = answer.replace(',', ' ').split()
-        if answer == 'all':
-            selected = choices
-        elif numbers and set(numbers) <= set(map(str, range(1, len(choices)+1))):
-            selected = [choices[int(n)-1] for n in dict.fromkeys(numbers)]
-        else:
-            raise SystemExit('Cancelled')
-        for name in selected:
-            info, ip = resolve(z, name)
+        choices = []
+        for name in sorted(names):
+            try:
+                info, ip = resolve(z, name)
+            except RuntimeError:
+                continue
             props = {k.lower(): v for k, v in info.properties.items()}
             if not all(props.get(k) for k in (b'deviceid', b'platform')):
-                raise SystemExit('Missing deviceId or platform')
-            device_id = props[b'deviceid'].decode()
-            pin = fingerprint(ip, info.port)
-            print(ascii(name), ip, info.port, ascii(props[b'platform']), 'SHA256:', pin)
+                continue
+            platform = props[b'platform'].decode(errors='replace')
+            model = {'yandexmini': 'Станция Мини', 'yandexstation': 'Яндекс Станция',
+                     'yandexmax': 'Станция Макс'}.get(platform, f'Станция ({platform!r})')
+            choices.append((model, ip, name, info.port, props[b'deviceid'].decode(), platform))
+        if not choices:
+            raise SystemExit('Станции не найдены. Проверьте Wi-Fi и доступность mDNS.')
+        selected = choices
+        if len(choices) > 1:
+            for i, (model, ip, *_) in enumerate(choices, 1):
+                print(f'{i}. {model} — {ip}')
+            while True:
+                answer = input('Какие Станции подключить? Номера через запятую, «все» или 0 для отмены: ').strip().casefold()
+                if answer == '0':
+                    return
+                if answer in ('all', 'все', 'всё'):
+                    break
+                numbers = answer.replace(',', ' ').split()
+                if numbers and set(numbers) <= set(map(str, range(1, len(choices)+1))):
+                    selected = [choices[int(n)-1] for n in dict.fromkeys(numbers)]
+                    break
+                print('Нет такого номера. Пример: 1,2')
+        for model, ip, name, port, device_id, platform in selected:
+            print(f'Найдена {model} — {ip}')
+            try:
+                pin = fingerprint(ip, port)
+            except OSError:
+                raise SystemExit(f'Не удалось проверить сертификат Станции по адресу {ip}. Проверьте сеть.')
             existing = next((cfg for cfg in stations.values()
                              if cfg['device_id'] == device_id or cfg['name'] == name), None)
             if existing:
                 if existing['pin'] != pin:
-                    raise SystemExit('Fingerprint changed!')
-                print('Already configured')
+                    raise SystemExit('Сертификат изменился! Подключение остановлено. Проверьте устройство.')
+                print('Эта Станция уже настроена.')
                 continue
-            if input('Verified fingerprint and trust station? [yes/N] ') == 'yes':
-                stations[new_name(stations)] = dict(name=name, device_id=device_id,
-                    platform=props[b'platform'].decode(), pin=pin)
+            print('Сверьте адрес с роутером. При подключении запомним сертификат устройства.')
+            print('Отпечаток SHA-256:', pin)
+            if confirm('Это ваша Станция? Доверять ей и подключить?'):
+                alias = model if not stations and len(selected) == 1 else new_name(stations)
+                stations[alias] = dict(name=name, device_id=device_id, platform=platform, pin=pin)
+            else:
+                print('Станция пропущена.')
 
 
 def main():
@@ -124,15 +157,21 @@ def main():
     stations = data['stations']
     action = 'add'
     if stations:
-        print('Stations:', ', '.join(stations), 'Default:', data['default'])
-        action = input('add / remove / rename / default / quit: ').strip().lower()
+        print('Станции:', ', '.join(stations), 'Основная:', data['default'])
+        menu = {'1':'add', '2':'remove', '3':'rename', '4':'default', '0':'quit'}
+        while True:
+            choice = input('1 — добавить, 2 — удалить, 3 — переименовать, 4 — выбрать основную, 0 — выход: ').strip().lower()
+            action = menu.get(choice, choice)
+            if action in menu.values():
+                break
+            print('Введите номер пункта от 0 до 4.')
     if action == 'add':
         before = len(stations)
         add(stations)
         if len(stations) == before:
             return
     elif action in ('remove', 'rename', 'default'):
-        name = choose(stations, 'Station number: ')
+        name = choose(stations, 'Номер Станции: ')
         if action == 'default':
             data['default'] = name
         elif action == 'rename':
@@ -140,7 +179,7 @@ def main():
             stations[alias] = stations.pop(name)
             if data['default'] == name:
                 data['default'] = alias
-        elif input(f'Remove {name}? [yes/N] ') == 'yes':
+        elif confirm(f'Удалить «{name}» из настроек?', default=False):
             del stations[name]
             if not stations:
                 CONFIG.unlink()
@@ -150,9 +189,9 @@ def main():
     else:
         return
     if data['default'] not in stations:
-        data['default'] = next(iter(stations)) if len(stations) == 1 else choose(stations, 'Default number: ')
+        data['default'] = next(iter(stations)) if len(stations) == 1 else choose(stations, 'Номер основной Станции: ')
     save_config(data)
-    print('Saved:', CONFIG)
+    print('Настройки сохранены. Основная Станция:', data['default'])
 
 
 if __name__ == '__main__':
