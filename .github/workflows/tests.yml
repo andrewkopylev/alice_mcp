@@ -1,0 +1,23 @@
+name: Tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python install.py --install-only
+      - shell: bash
+        run: |
+          py=.venv/bin/python
+          if [[ "$RUNNER_OS" == Windows ]]; then py=.venv/Scripts/python.exe; fi
+          "$py" auth.py --help
+          "$py" -m pip check
+          "$py" -m unittest -v
