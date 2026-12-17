@@ -89,7 +89,25 @@ opencode mcp list
 {"mcpServers":{"alice":{"command":"C:/Tools/alice/.venv/Scripts/python.exe","args":["C:/Tools/alice/server.py"]}}}
 ~~~
 
-Для Snar добавьте локальный MCP-сервер `alice`, транспорт `stdio`, команда — абсолютный путь к Python в `.venv`, аргумент — абсолютный путь к `server.py`. Клиент запускает процесс сам от того же пользователя ОС, отдельный порт MCP не открывается. После подключения перезапустите сессию и попросите: «Вызови station_list и покажи доступные Станции».
+### Snar
+
+Выберите один способ. В обоих примерах замените `/home/user/alice_mcp` на абсолютный путь к каталогу установки.
+
+**В терминале:**
+
+~~~bash
+snar mcp add alice --command /home/user/alice_mcp/.venv/bin/python --arg /home/user/alice_mcp/server.py
+~~~
+
+**Или отправьте в чат Snar:**
+
+~~~text
+Подключи MCP-сервер alice через stdio.
+Команда: /home/user/alice_mcp/.venv/bin/python
+Аргумент: /home/user/alice_mcp/server.py
+~~~
+
+Подтвердите добавление в чате. Для проверки выполните в терминале `snar mcp test alice` или попросите в чате: «Вызови station_list и покажи доступные Станции».
 
 ## Все шесть инструментов доступны сразу
 
